@@ -1,3 +1,4 @@
+
 <?php
 
 namespace App\Http\Controllers\Api;
@@ -7,8 +8,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use App\Models\Pesanan;
-use App\Models\Pelanggan;
 use App\Models\Layanan;
+use App\Models\DetailPesanan;
 use App\Models\RiwayatStatus;
 
 class PesananController extends Controller
@@ -16,9 +17,11 @@ class PesananController extends Controller
     // Menampilkan semua pesanan
     public function index()
     {
-        $pesanan = Pesanan::with(['pelanggan', 'layanan'])
-            ->latest()
-            ->get();
+        $pesanan = Pesanan::with([
+            'pelanggan',
+            'layanan',
+            'detailPesanan.layanan'
+        ])->latest()->get();
 
         return response()->json([
             'success' => true,
@@ -27,13 +30,14 @@ class PesananController extends Controller
         ]);
     }
 
-    // Menambahkan pesanan
+    // Menambahkan pesanan dengan beberapa layanan
     public function store(Request $request)
     {
         $request->validate([
             'pelanggan_id' => 'required|exists:pelanggan,id',
-            'layanan_id' => 'required|exists:layanan,id',
-            'jumlah' => 'required|numeric|min:0.01',
+            'items' => 'required|array|min:1',
+            'items.*.layanan_id' => 'required|exists:layanan,id',
+            'items.*.jumlah' => 'required|numeric|min:0.01',
             'tanggal_masuk' => 'required|date',
             'estimasi_selesai' => 'nullable|date|after_or_equal:tanggal_masuk',
             'catatan' => 'nullable|string'
@@ -41,15 +45,29 @@ class PesananController extends Controller
 
         $pesanan = DB::transaction(function () use ($request) {
 
-            $layanan = Layanan::findOrFail($request->layanan_id);
+            $items = $request->input('items');
 
-            $totalHarga = $layanan->harga * $request->jumlah;
+            $layananPertama = Layanan::findOrFail(
+                $items[0]['layanan_id']
+            );
 
+            $totalHarga = 0;
+
+            foreach ($items as $item) {
+                $layanan = Layanan::findOrFail($item['layanan_id']);
+
+                $totalHarga += $layanan->harga * $item['jumlah'];
+            }
+
+            // Membuat satu data pesanan utama
             $data = Pesanan::create([
                 'kode_pesanan' => 'LNS-' . strtoupper(Str::random(8)),
                 'pelanggan_id' => $request->pelanggan_id,
-                'layanan_id' => $request->layanan_id,
-                'jumlah' => $request->jumlah,
+
+                // Kolom lama dipertahankan untuk kompatibilitas
+                'layanan_id' => $layananPertama->id,
+                'jumlah' => $items[0]['jumlah'],
+
                 'total_harga' => $totalHarga,
                 'tanggal_masuk' => $request->tanggal_masuk,
                 'estimasi_selesai' => $request->estimasi_selesai,
@@ -57,6 +75,20 @@ class PesananController extends Controller
                 'catatan' => $request->catatan
             ]);
 
+            // Menyimpan semua layanan ke detail_pesanan
+            foreach ($items as $item) {
+                $layanan = Layanan::findOrFail($item['layanan_id']);
+
+                DetailPesanan::create([
+                    'pesanan_id' => $data->id,
+                    'layanan_id' => $layanan->id,
+                    'jumlah' => $item['jumlah'],
+                    'harga_satuan' => $layanan->harga,
+                    'subtotal' => $layanan->harga * $item['jumlah']
+                ]);
+            }
+
+            // Riwayat status awal
             RiwayatStatus::create([
                 'pesanan_id' => $data->id,
                 'status' => 'Menunggu',
@@ -71,16 +103,21 @@ class PesananController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Pesanan berhasil ditambahkan',
-            'data' => $pesanan->load(['pelanggan', 'layanan'])
+            'data' => $pesanan->load([
+                'pelanggan',
+                'layanan',
+                'detailPesanan.layanan'
+            ])
         ], 201);
     }
 
-    // Detail pesanan
+    // Detail pesanan berdasarkan kode
     public function show($kode)
     {
         $pesanan = Pesanan::with([
             'pelanggan',
             'layanan',
+            'detailPesanan.layanan',
             'pembayaran',
             'riwayatStatus'
         ])->where('kode_pesanan', $kode)->first();

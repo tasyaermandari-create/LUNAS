@@ -1,3 +1,4 @@
+
 <?php
 
 namespace App\Models;
@@ -15,8 +16,15 @@ class Layanan extends Model
         'deskripsi'
     ];
 
+    // Relasi lama dengan pesanan
     public function pesanan()
     {
         return $this->hasMany(Pesanan::class, 'layanan_id');
+    }
+
+    // Relasi baru dengan detail pesanan
+    public function detailPesanan()
+    {
+        return $this->hasMany(DetailPesanan::class, 'layanan_id');
     }
 }
