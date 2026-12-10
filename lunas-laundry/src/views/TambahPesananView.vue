@@ -1,32 +1,72 @@
+
 <script setup>
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useLaundry } from "../composables/useLaundry";
 import { rupiah } from "../utils/format";
 import PageHeader from "../components/PageHeader.vue";
 
-const { layanan, tambah } = useLaundry();
+const { layanan, kesalahanLayanan, memuatLayanan, muatLayanan, tambah } = useLaundry();
 
 const kosong = () => ({
   nama: "",
   hp: "",
-  layananId: layanan.value?.[0]?.id ?? 1,
-  jumlah: 1,
+  items: [{ layananId: "", jumlah: 1 }],
   estimasi: "",
   dp: 0,
   kondisi: "",
-  petugas: "Laundry",
   catatan: "",
 });
 
 const form = ref(kosong());
 const error = ref("");
 const hasil = ref("");
+const hasilWhatsapp = ref("");
+const loading = ref(false);
 
-const dipilih = computed(() => layanan.value.find((x) => x.id === Number(form.value.layananId)));
+onMounted(async () => {
+  try {
+    await muatLayanan();
+    form.value.items[0].layananId = layanan.value[0]?.id ?? "";
+  } catch {
+    // Error API sudah ditampilkan melalui kesalahanLayanan.
+  }
+});
 
-const total = computed(() => Number(dipilih.value?.harga || 0) * Number(form.value.jumlah || 0));
+function dipilih(item) {
+  return layanan.value.find((service) => service.id === Number(item.layananId));
+}
 
-const sisa = computed(() => Math.max(0, total.value - Number(form.value.dp || 0)));
+function satuanKilogram(item) {
+  return dipilih(item)?.satuan?.trim().toLowerCase() === "kg";
+}
+
+function subtotal(item) {
+  const service = dipilih(item);
+  const hargaSen = Math.round(Number(service?.harga || 0) * 100);
+  const jumlahPerseratus = Math.round(Number(item.jumlah || 0) * 100);
+  return Math.round(hargaSen * jumlahPerseratus / 100) / 100;
+}
+
+const total = computed(() =>
+  form.value.items.reduce((sum, item) => sum + Math.round(subtotal(item) * 100), 0) / 100
+);
+
+const sisa = computed(() =>
+  Math.max(0, total.value - Number(form.value.dp || 0))
+);
+
+function tambahLayanan() {
+  form.value.items.push({
+    layananId: layanan.value.find((service) =>
+      !form.value.items.some((item) => Number(item.layananId) === service.id)
+    )?.id ?? "",
+    jumlah: 1,
+  });
+}
+
+function hapusLayanan(index) {
+  form.value.items.splice(index, 1);
+}
 
 async function salinKode() {
   try {
@@ -37,12 +77,14 @@ async function salinKode() {
   }
 }
 
-function simpan() {
+async function simpan() {
   error.value = "";
   hasil.value = "";
+  hasilWhatsapp.value = "";
+
+  if (loading.value) return;
 
   const f = form.value;
-  const jumlah = Number(f.jumlah);
   const dp = Number(f.dp);
 
   if (!f.nama.trim() || !f.estimasi || !f.kondisi) {
@@ -50,13 +92,25 @@ function simpan() {
     return;
   }
 
-  if (!dipilih.value) {
-    error.value = "Silakan pilih layanan laundry.";
+  if (!f.hp.trim()) {
+    error.value = "Nomor WhatsApp pelanggan wajib diisi.";
     return;
   }
 
-  if (!Number.isFinite(jumlah) || jumlah <= 0 || (dipilih.value.satuan === "item" && !Number.isInteger(jumlah))) {
-    error.value = "Masukkan jumlah atau berat yang valid.";
+  if (!f.items.length || f.items.some((item) => !dipilih(item))) {
+    error.value = "Pilih layanan untuk setiap rincian pesanan.";
+    return;
+  }
+
+  const jumlahTidakValid = f.items.some((item) => {
+    const jumlah = Number(item.jumlah);
+    const mendukungDesimal = satuanKilogram(item);
+    return !Number.isFinite(jumlah)
+      || jumlah < (mendukungDesimal ? 0.01 : 1)
+      || (!mendukungDesimal && !Number.isInteger(jumlah));
+  });
+  if (jumlahTidakValid) {
+    error.value = "Masukkan jumlah atau berat yang valid untuk setiap layanan.";
     return;
   }
 
@@ -65,24 +119,31 @@ function simpan() {
     return;
   }
 
-  const p = tambah({
-    nama: f.nama.trim(),
-    hp: f.hp.trim(),
-    layanan: dipilih.value.nama,
-    satuan: dipilih.value.satuan,
-    jumlah,
-    total: total.value,
-    dibayar: dp,
-    estimasi: f.estimasi,
-    kondisi: f.kondisi,
-    petugas: "Laundry",
-    catatan: f.catatan.trim(),
-  });
+  loading.value = true;
 
-  hasil.value = p.kode;
-  form.value = kosong();
+  try {
+    const pesanan = await tambah({
+      nama: f.nama,
+      hp: f.hp,
+      items: f.items,
+      estimasi: f.estimasi,
+      dp,
+      kondisi: f.kondisi,
+      catatan: f.catatan,
+    });
+
+    hasil.value = pesanan.kode;
+    hasilWhatsapp.value = pesanan.whatsappMessage;
+    form.value = kosong();
+    form.value.items[0].layananId = layanan.value[0]?.id ?? "";
+  } catch (err) {
+    error.value = err.message || "Terjadi kesalahan saat menyimpan pesanan.";
+  } finally {
+    loading.value = false;
+  }
 }
 </script>
+
 
 <template>
   <PageHeader title="Tambah Pesanan Baru" subtitle="Catat cucian, kondisi pakaian, dan pembayaran dalam satu formulir." icon="clipboard2-plus" />
@@ -91,9 +152,9 @@ function simpan() {
     {{ error }}
   </div>
 
-  <div v-if="hasil" class="alert alert-success mt-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
+  <div v-if="hasil" class="alert mt-4 d-flex justify-content-between align-items-center flex-wrap gap-2" :class="hasilWhatsapp.toLowerCase().includes('gagal') ? 'alert-warning' : 'alert-success'">
     <span>
-      Pesanan berhasil disimpan! Kode pelanggan: <strong>{{ hasil }}</strong>
+      <strong>{{ hasilWhatsapp }}</strong> Kode Pesanan: <strong>{{ hasil }}</strong>
     </span>
 
     <button class="btn btn-sm btn-success" @click="salinKode"><i class="bi bi-copy me-1"></i> Salin Kode</button>
@@ -120,8 +181,8 @@ function simpan() {
           </div>
 
           <div class="col-md-6">
-            <label class="form-label">Nomor HP (Opsional)</label>
-            <input v-model="form.hp" type="tel" class="form-control" placeholder="08xxxxxxxxxx" />
+            <label class="form-label">Nomor WhatsApp *</label>
+            <input v-model="form.hp" type="tel" class="form-control" placeholder="08xxxxxxxxxx" required />
           </div>
 
           <div class="col-md-6">
@@ -148,9 +209,12 @@ function simpan() {
           </div>
         </div>
 
-        <div class="service-grid">
-          <label v-for="l in layanan" :key="l.id" class="service-option" :class="{ selected: Number(form.layananId) === Number(l.id) }">
-            <input v-model.number="form.layananId" type="radio" :value="l.id" class="visually-hidden" />
+        <div v-if="kesalahanLayanan" class="alert alert-danger">{{ kesalahanLayanan }}</div>
+        <div v-if="memuatLayanan" class="text-muted">Memuat layanan...</div>
+        <div v-for="(item, index) in form.items" :key="index" class="mb-4">
+          <div class="service-grid">
+          <label v-for="l in layanan" :key="l.id" class="service-option" :class="{ selected: Number(item.layananId) === Number(l.id) }">
+            <input v-model.number="item.layananId" :name="`layanan-${index}`" type="radio" :value="l.id" class="visually-hidden" />
 
             <span class="service-icon">
               <!-- CUCI LIPAT -->
@@ -199,22 +263,33 @@ function simpan() {
             <small>{{ rupiah(l.harga) }} / {{ l.satuan }}</small>
             <i class="bi bi-check-circle-fill service-check"></i>
           </label>
-        </div>
+          </div>
 
-        <div class="row g-3 mt-2">
-          <div class="col-md-6">
-            <label class="form-label"> Berat / Jumlah ({{ dipilih?.satuan }}) * </label>
-            <div class="input-group">
-              <input v-model.number="form.jumlah" type="number" min="0.1" :step="dipilih?.satuan === 'kg' ? 0.1 : 1" class="form-control" required />
-              <span class="input-group-text">{{ dipilih?.satuan }}</span>
+          <div class="row g-3 mt-2 align-items-end">
+            <div class="col-md-5">
+              <label class="form-label">Jumlah ({{ dipilih(item)?.satuan || "satuan" }}) *</label>
+              <div class="input-group">
+                <input v-model.number="item.jumlah" type="number" :min="satuanKilogram(item) ? 0.01 : 1" :step="satuanKilogram(item) ? 0.01 : 1" class="form-control" required />
+                <span class="input-group-text">{{ dipilih(item)?.satuan || "-" }}</span>
+              </div>
+            </div>
+
+            <div class="col-md-5">
+              <label class="form-label">Harga &amp; Subtotal</label>
+              <div class="readout">{{ rupiah(dipilih(item)?.harga) }} / {{ dipilih(item)?.satuan }} · {{ rupiah(subtotal(item)) }}</div>
+            </div>
+
+            <div class="col-md-2">
+              <button type="button" class="btn btn-outline-danger w-100" aria-label="Hapus layanan" @click="hapusLayanan(index)">
+                <i class="bi bi-trash"></i>
+              </button>
             </div>
           </div>
-
-          <div class="col-md-6">
-            <label class="form-label">Harga Layanan</label>
-            <div class="readout">{{ rupiah(dipilih?.harga) }} / {{ dipilih?.satuan }}</div>
-          </div>
         </div>
+
+        <button type="button" class="btn btn-outline-primary mt-2" :disabled="!layanan.length || memuatLayanan" @click="tambahLayanan">
+          <i class="bi bi-plus-circle me-1"></i>Tambah Layanan
+        </button>
       </div>
 
       <!-- KONDISI PAKAIAN -->
@@ -255,19 +330,9 @@ function simpan() {
           </div>
         </div>
 
-        <div class="payment-line">
-          <span>Layanan</span>
-          <strong>{{ dipilih?.nama }}</strong>
-        </div>
-
-        <div class="payment-line">
-          <span>Harga Satuan</span>
-          <strong>{{ rupiah(dipilih?.harga) }}</strong>
-        </div>
-
-        <div class="payment-line">
-          <span>Jumlah</span>
-          <strong>{{ form.jumlah }} {{ dipilih?.satuan }}</strong>
+        <div v-for="(item, index) in form.items" :key="index" class="payment-line">
+          <span>{{ dipilih(item)?.nama || "Pilih layanan" }}<small class="d-block">{{ item.jumlah }} {{ dipilih(item)?.satuan }} × {{ rupiah(dipilih(item)?.harga) }}</small></span>
+          <strong>{{ rupiah(subtotal(item)) }}</strong>
         </div>
 
         <div class="total-box">
@@ -291,9 +356,9 @@ function simpan() {
           Pembayaran dapat dilunasi ketika pengambilan.
         </div>
 
-        <button class="btn btn-primary w-100 mt-4 py-3 fw-bold" type="submit">
+        <button class="btn btn-primary w-100 mt-4 py-3 fw-bold" type="submit" :disabled="loading || !layanan.length">
           <i class="bi bi-check2-circle me-2"></i>
-          Simpan Pesanan
+          {{ loading ? "Menyimpan..." : "Simpan Pesanan" }}
         </button>
       </div>
     </div>

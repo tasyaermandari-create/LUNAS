@@ -1,4 +1,5 @@
-const API_URL = "http://127.0.0.1:8000/api";
+
+const API_URL = "https://tagged-labs-fleece-appropriations.trycloudflare.com/api";
 
 export async function apiRequest(endpoint, options = {}) {
   const response = await fetch(`${API_URL}${endpoint}`, {

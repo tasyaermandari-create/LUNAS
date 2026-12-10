@@ -1,18 +1,31 @@
 <script setup>
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useLaundry } from "../composables/useLaundry";
-import { rupiah, tanggal } from "../utils/format";
+import { rupiah, tanggal, waktu } from "../utils/format";
 import PageHeader from "../components/PageHeader.vue";
 
 const emit = defineEmits(["navigate"]);
-
-const { pesanan, ubahStatus, bayar, usaha } = useLaundry();
+const { pesanan, ubahStatus, bayar, usaha, muatPesanan, ambilDetailPesanan, kirimUlangStruk } = useLaundry();
 
 const cari = ref("");
 const pesan = ref("");
 const jenisPesan = ref("info");
+const memuat = ref(false);
+const detail = ref(null);
+const memuatDetail = ref(false);
 
 const filtered = computed(() => pesanan.value.filter((p) => (p.nama + " " + p.kode).toLowerCase().includes(cari.value.toLowerCase())));
+
+onMounted(async () => {
+  memuat.value = true;
+  try {
+    await muatPesanan();
+  } catch (error) {
+    tampilPesan(error.message || "Gagal memuat pesanan dari server.", "danger");
+  } finally {
+    memuat.value = false;
+  }
+});
 
 // FORMAT SISA TAGIHAN
 function sisaTagihan(p) {
@@ -20,8 +33,8 @@ function sisaTagihan(p) {
 }
 
 // STATUS PESANAN
-function lanjut(p) {
-  const hasil = ubahStatus(p);
+async function lanjut(p) {
+  const hasil = await ubahStatus(p);
 
   if (hasil) {
     tampilPesan(hasil, "warning");
@@ -31,7 +44,7 @@ function lanjut(p) {
 }
 
 // PEMBAYARAN
-function lunasi(p) {
+async function lunasi(p) {
   const sisa = sisaTagihan(p);
 
   if (sisa <= 0) {
@@ -50,7 +63,7 @@ function lunasi(p) {
     return;
   }
 
-  const hasil = bayar(p, nominal);
+  const hasil = await bayar(p, nominal);
 
   if (hasil) {
     tampilPesan(hasil, "danger");
@@ -62,6 +75,9 @@ function lunasi(p) {
 
 // NOTA PESANAN
 function nota(p) {
+  const daftarLayanan = (p.layananList || []).map((item, index) =>
+    `${index + 1}. ${item.nama}\n   ${item.jumlah} ${item.satuan} × ${rupiah(item.harga)} = ${rupiah(item.subtotal)}`
+  ).join("\n");
   const isi = `
 ${usaha.value.toUpperCase()}
 ================================
@@ -72,14 +88,14 @@ Kode Pesanan : ${p.kode}
 Tanggal      : ${tanggal(p.dibuat)}
 Pelanggan    : ${p.nama}
 Nomor HP     : ${p.hp || "-"}
+Tanggal Masuk: ${tanggal(p.tanggalMasuk)}
+Estimasi     : ${tanggal(p.estimasi)}
 
 --------------------------------
 DETAIL LAYANAN
 --------------------------------
 
-Layanan      : ${p.layanan}
-Jumlah       : ${p.jumlah} ${p.satuan}
-Estimasi     : ${tanggal(p.estimasi)}
+${daftarLayanan || p.layanan}
 
 Kondisi Pakaian:
 ${p.kondisi || "-"}
@@ -117,6 +133,32 @@ Pesanan Tercatat, Cucian Terpantau.
   a.click();
 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function lihatDetail(p) {
+  memuatDetail.value = true;
+  try {
+    detail.value = await ambilDetailPesanan(p.kode);
+    Object.assign(p, detail.value);
+  } catch (error) {
+    tampilPesan(error.message || "Gagal memuat detail pesanan.", "danger");
+  } finally {
+    memuatDetail.value = false;
+  }
+}
+
+async function kirimUlang(p) {
+  try {
+    const hasil = await kirimUlangStruk(p);
+    if (detail.value?.id === p.id) Object.assign(detail.value, p);
+    tampilPesan(hasil, p.whatsappStatus === "terkirim" ? "success" : "warning");
+  } catch (error) {
+    tampilPesan(error.message || "Gagal mengirim ulang struk.", "danger");
+  }
+}
+
+function tutupDetail() {
+  detail.value = null;
 }
 
 // PESAN NOTIFIKASI
@@ -181,8 +223,10 @@ function tampilPesan(teks, tipe = "info") {
 
             <!-- LAYANAN -->
             <td>
-              {{ p.layanan }}
-              <small class="d-block text-muted"> {{ p.jumlah }} {{ p.satuan }} </small>
+              <span v-for="(item, index) in p.layananList" :key="index" class="d-block">
+                {{ item.nama }} <small class="text-muted">{{ item.jumlah }} {{ item.satuan }}</small>
+              </span>
+              <span v-if="!p.layananList?.length">{{ p.layanan }}</span>
             </td>
 
             <!-- TOTAL -->
@@ -211,7 +255,7 @@ function tampilPesan(teks, tipe = "info") {
             <!-- AKSI -->
             <td>
               <div class="d-flex gap-1">
-                <button class="btn btn-sm btn-outline-primary" title="Status Berikutnya" @click="lanjut(p)" :disabled="p.status === 'Selesai'">
+                <button class="btn btn-sm btn-outline-primary" title="Status Berikutnya" @click="lanjut(p)" :disabled="p.status === 'Diambil'">
                   <i class="bi bi-arrow-right-circle"></i>
                 </button>
 
@@ -222,6 +266,9 @@ function tampilPesan(teks, tipe = "info") {
                 <button class="btn btn-sm btn-outline-secondary" title="Unduh Nota" @click="nota(p)">
                   <i class="bi bi-receipt"></i>
                 </button>
+                <button class="btn btn-sm btn-outline-info" title="Lihat Detail" @click="lihatDetail(p)">
+                  <i class="bi bi-eye"></i>
+                </button>
               </div>
             </td>
           </tr>
@@ -229,12 +276,81 @@ function tampilPesan(teks, tipe = "info") {
           <!-- KOSONG -->
           <tr v-if="!filtered.length">
             <td colspan="7" class="text-center text-muted py-4">
+              <span v-if="memuat">Memuat data pesanan...</span>
+              <template v-else>
               <i class="bi bi-inbox fs-3 d-block mb-2"></i>
               Belum ada pesanan yang cocok.
+              </template>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
   </div>
+
+  <div v-if="detail || memuatDetail" class="detail-backdrop" @click.self="tutupDetail">
+    <section class="content-card detail-panel" role="dialog" aria-modal="true" aria-label="Detail pesanan">
+      <div class="d-flex justify-content-between align-items-start mb-3">
+        <div>
+          <h5 class="mb-1">Detail Pesanan</h5>
+          <strong>{{ detail?.kode }}</strong>
+        </div>
+        <button class="btn-close" aria-label="Tutup" @click="tutupDetail"></button>
+      </div>
+
+      <div v-if="memuatDetail" class="text-muted">Memuat detail...</div>
+      <template v-else-if="detail">
+        <div class="row g-2 mb-3">
+          <div class="col-md-6"><strong>Pelanggan:</strong> {{ detail.nama }}</div>
+          <div class="col-md-6"><strong>WhatsApp:</strong> {{ detail.hp || "-" }}</div>
+          <div class="col-md-6"><strong>Tanggal masuk:</strong> {{ tanggal(detail.tanggalMasuk) }}</div>
+          <div class="col-md-6"><strong>Estimasi selesai:</strong> {{ tanggal(detail.estimasi) }}</div>
+          <div class="col-md-6"><strong>Status:</strong> {{ detail.status }}</div>
+          <div class="col-md-6"><strong>Status struk:</strong> {{ detail.whatsappStatus }}</div>
+        </div>
+
+        <h6 class="fw-bold">Rincian layanan</h6>
+        <div v-for="(item, index) in detail.layananList" :key="index" class="payment-line">
+          <span>{{ index + 1 }}. {{ item.nama }}<small class="d-block">{{ item.jumlah }} {{ item.satuan }} × {{ rupiah(item.harga) }}</small></span>
+          <strong>{{ rupiah(item.subtotal) }}</strong>
+        </div>
+
+        <div class="payment-line"><span>Total</span><strong>{{ rupiah(detail.total) }}</strong></div>
+        <div class="payment-line"><span>DP / sudah dibayar</span><strong>{{ rupiah(detail.dibayar) }}</strong></div>
+        <div class="payment-line"><span>Sisa pembayaran</span><strong>{{ rupiah(sisaTagihan(detail)) }}</strong></div>
+
+        <h6 class="fw-bold mt-4">Riwayat status</h6>
+        <div v-for="(item, index) in detail.riwayat" :key="index" class="small mb-2">
+          {{ item.status }} <span class="text-muted">· {{ waktu(item.waktu) }}</span>
+        </div>
+
+        <div class="d-flex justify-content-end gap-2 mt-4">
+          <button class="btn btn-outline-success" @click="kirimUlang(detail)">
+            <i class="bi bi-whatsapp me-1"></i>Kirim Ulang Struk WhatsApp
+          </button>
+          <button class="btn btn-secondary" @click="nota(detail)">Unduh Nota</button>
+        </div>
+      </template>
+    </section>
+  </div>
 </template>
+
+<style scoped>
+.detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 35, 50, 0.45);
+}
+
+.detail-panel {
+  width: min(760px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  background: #fff;
+}
+</style>

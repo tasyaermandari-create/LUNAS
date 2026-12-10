@@ -1,4 +1,5 @@
 <script setup>
+import { onMounted, ref } from "vue";
 import { useLaundry } from "../composables/useLaundry";
 import { rupiah } from "../utils/format";
 import PageHeader from "../components/PageHeader.vue";
@@ -6,7 +7,16 @@ import StatCard from "../components/StatCard.vue";
 
 const emit = defineEmits(["navigate"]);
 
-const { pesanan, totalPesanan, diproses, siap, omzet } = useLaundry();
+const { pesanan, totalPesanan, diproses, siap, omzet, muatPesanan } = useLaundry();
+const error = ref("");
+
+onMounted(async () => {
+  try {
+    await muatPesanan();
+  } catch (requestError) {
+    error.value = requestError.message || "Gagal memuat data pesanan.";
+  }
+});
 </script>
 
 <template>
@@ -16,6 +26,8 @@ const { pesanan, totalPesanan, diproses, siap, omzet } = useLaundry();
       Buat Pesanan Baru
     </button>
   </PageHeader>
+
+  <div v-if="error" class="alert alert-danger mt-4">{{ error }}</div>
 
   <div class="row g-3 mt-1">
     <div class="col-sm-6 col-xl-3">

@@ -8,6 +8,17 @@ class Pesanan extends Model
 {
     protected $table = 'pesanan';
 
+    public const STATUS_MENUNGGU = 'Menunggu';
+    public const STATUS_DIPROSES = 'Diproses';
+    public const STATUS_SELESAI = 'Selesai';
+    public const STATUS_DIAMBIL = 'Diambil';
+    public const STATUSES = [
+        self::STATUS_MENUNGGU,
+        self::STATUS_DIPROSES,
+        self::STATUS_SELESAI,
+        self::STATUS_DIAMBIL,
+    ];
+
     protected $fillable = [
         'kode_pesanan',
         'pelanggan_id',
@@ -17,7 +28,9 @@ class Pesanan extends Model
         'tanggal_masuk',
         'estimasi_selesai',
         'status',
-        'catatan'
+        'catatan',
+        'whatsapp_status',
+        'whatsapp_error',
     ];
 
     public function pelanggan()

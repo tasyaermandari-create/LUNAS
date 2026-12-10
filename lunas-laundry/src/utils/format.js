@@ -11,7 +11,7 @@ export const tanggal = (d) =>
 
 export const waktu = (d) => (d ? new Date(d).toLocaleString("id-ID") : "-");
 
-export const tahapan = ["Diterima", "Diproses", "Siap Diambil", "Selesai Diambil"];
+export const tahapan = ["Menunggu", "Diproses", "Selesai", "Diambil"];
 
 export const layananAwal = [
   { id: 1, nama: "Cuci Lipat", harga: 3000, satuan: "kg", ikon: "basket2" },

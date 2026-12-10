@@ -1,18 +1,29 @@
 <script setup>
-import { ref, computed } from "vue";
+import { ref } from "vue";
 import { useLaundry } from "../composables/useLaundry";
 import { rupiah, tanggal, waktu } from "../utils/format";
 import PageHeader from "../components/PageHeader.vue";
 
-const { pesanan } = useLaundry();
+const { ambilDetailPesanan } = useLaundry();
 
 const kode = ref("");
 const dicari = ref("");
+const hasil = ref(null);
+const error = ref("");
+const loading = ref(false);
 
-const hasil = computed(() => pesanan.value.find((p) => p.kode === dicari.value) || null);
-
-function cek() {
+async function cek() {
+  error.value = "";
+  hasil.value = null;
   dicari.value = kode.value.trim().toUpperCase();
+  loading.value = true;
+  try {
+    hasil.value = await ambilDetailPesanan(dicari.value);
+  } catch (requestError) {
+    error.value = requestError.message || "Gagal memuat pesanan.";
+  } finally {
+    loading.value = false;
+  }
 }
 </script>
 
@@ -34,8 +45,14 @@ function cek() {
         <button class="btn btn-primary px-4" type="submit">Cari</button>
       </form>
 
-      <div v-if="dicari && !hasil" class="alert alert-warning mt-4 text-start">
-        Kode <b>{{ dicari }}</b> tidak ditemukan. Buat pesanan terlebih dahulu melalui menu Tambah Pesanan.
+      <div v-if="error" class="alert alert-warning mt-4 text-start">
+        {{ error }}
+      </div>
+
+      <div v-if="loading" class="text-muted mt-4">Memuat detail pesanan...</div>
+
+      <div v-if="dicari && !hasil && !loading && !error" class="alert alert-warning mt-4 text-start">
+        Kode <b>{{ dicari }}</b> tidak ditemukan.
       </div>
 
       <div v-if="hasil" class="tracking-result mt-4 text-start">
@@ -48,7 +65,11 @@ function cek() {
 
         <div class="payment-line">
           <span>Layanan</span>
-          <strong>{{ hasil.layanan }}</strong>
+          <strong>
+            <span v-for="(item, index) in hasil.layananList" :key="index" class="d-block">
+              {{ item.nama }} — {{ item.jumlah }} {{ item.satuan }}
+            </span>
+          </strong>
         </div>
 
         <div class="payment-line">

@@ -1,22 +1,41 @@
 <script setup>
-import { ref, computed } from "vue";
+import { ref, computed, onMounted, nextTick } from "vue";
 import { useLaundry } from "../composables/useLaundry";
 import { rupiah, tanggal, waktu, tahapan } from "../utils/format";
 
 const emit = defineEmits(["login"]);
 
-const { pesanan, usaha } = useLaundry();
+const { usaha, ambilTrackingPesanan } = useLaundry();
 
 const kode = ref("");
-const dicari = ref("");
+const hasil = ref(null);
 const sudahCari = ref(false);
+const sedangMencari = ref(false);
+const errorPencarian = ref("");
 
-const hasil = computed(() => pesanan.value.find((p) => p.kode === dicari.value) || null);
-
-function cekStatus() {
-  dicari.value = kode.value.trim().toUpperCase();
+async function cekStatus() {
   sudahCari.value = true;
+  sedangMencari.value = true;
+  errorPencarian.value = "";
+  hasil.value = null;
+  try {
+    hasil.value = await ambilTrackingPesanan(kode.value.trim().toUpperCase());
+  } catch (error) {
+    errorPencarian.value = error.message || "Gagal memuat status pesanan.";
+  } finally {
+    sedangMencari.value = false;
+  }
 }
+
+onMounted(async () => {
+  const kodeUrl = new URLSearchParams(window.location.search).get("kode")?.trim();
+  if (!kodeUrl) return;
+
+  kode.value = kodeUrl;
+  await cekStatus();
+  await nextTick();
+  document.getElementById("tracking")?.scrollIntoView({ behavior: "smooth" });
+});
 
 const tahapAktif = computed(() => (hasil.value ? tahapan.indexOf(hasil.value.status) : -1));
 </script>
@@ -117,14 +136,15 @@ const tahapAktif = computed(() => (hasil.value ? tahapan.indexOf(hasil.value.sta
           </div>
         </form>
 
-        <div v-if="sudahCari && !hasil" class="public-not-found">
+        <div v-if="sudahCari && !hasil && !sedangMencari" class="public-not-found">
           <i class="bi bi-exclamation-circle"></i>
 
           <div>
-            <strong>Kode pesanan tidak ditemukan.</strong>
-            <p>Periksa kembali kode pada nota laundry atau tanyakan kepada petugas.</p>
+            <strong>{{ errorPencarian ? "Status pesanan tidak dapat dimuat." : "Kode pesanan tidak ditemukan." }}</strong>
+            <p>{{ errorPencarian || "Periksa kembali kode pada nota laundry atau tanyakan kepada petugas." }}</p>
           </div>
         </div>
+        <div v-if="sedangMencari" class="text-muted mt-3">Memuat status pesanan...</div>
 
         <!-- HASIL TRACKING -->
         <div v-if="hasil" class="public-result">
@@ -142,7 +162,16 @@ const tahapAktif = computed(() => (hasil.value ? tahapan.indexOf(hasil.value.sta
           <div class="result-details">
             <div>
               <small>Layanan</small>
-              <strong>{{ hasil.layanan }}</strong>
+              <strong>
+                <span v-for="(item, index) in hasil.layananList" :key="index" class="d-block">
+                  {{ item.nama }} — {{ item.jumlah }} {{ item.satuan }}
+                </span>
+              </strong>
+            </div>
+
+            <div>
+              <small>Tanggal Masuk</small>
+              <strong>{{ tanggal(hasil.tanggalMasuk) }}</strong>
             </div>
 
             <div>

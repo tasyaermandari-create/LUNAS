@@ -7,6 +7,27 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## LUNAS: pesanan multi-layanan
+
+Satu request pesanan menerima `items` sebagai daftar `{ layanan_id, jumlah }`. Detailnya disimpan ke `detail_pesanan`; DP awal dicatat ke `pembayaran`. Fonnte mengirim struk setelah transaksi database berhasil.
+
+API yang dipakai frontend:
+
+- `GET /api/layanan` — mengambil daftar layanan.
+- `GET /api/pelanggan` — mencari pelanggan berdasarkan nomor WhatsApp yang dinormalisasi.
+- `GET /api/pesanan` dan `GET /api/pesanan/{kode}` — daftar dan detail transaksi.
+- `GET /api/tracking/{kode}` — informasi tracking publik terbatas, tanpa data pelanggan atau catatan internal.
+- `POST /api/pesanan` — menyimpan pesanan, dengan `nama`, `no_hp`, `items`, `tanggal_masuk`, `estimasi_selesai`, dan `pembayaran_awal`.
+- `POST /api/pesanan/{kode}/kirim-ulang` — kirim ulang struk dari data transaksi tersimpan.
+
+Isi `FONNTE_TOKEN` pada `.env` lokal untuk pengiriman WhatsApp. Jangan masukkan token ke `.env.example` atau commit. Isi `VITE_APP_URL` pada `.env` **backend** dengan URL frontend yang benar-benar publik, misalnya `https://<domain-frontend-publik-anda>` (tanpa menambahkan path tracking). Struk akan membentuk `/?kode=<kode-pesanan>#tracking` dari URL tersebut. URL kosong, localhost, dan alamat loopback ditolak; pesanan tetap tersimpan dan status WhatsApp dilaporkan gagal sampai URL dikonfigurasi.
+
+Untuk produksi, isi `VITE_API_URL` pada `.env` frontend dengan URL API Laravel publik yang diakhiri `/api`, misalnya `https://<domain-api-publik-anda>/api`, lalu build ulang frontend. Nilai ini wajib dapat diakses dari ponsel pelanggan dan origin frontend harus diizinkan oleh CORS backend. Saat development, frontend tetap menggunakan `http://127.0.0.1:8000/api` jika variabel tersebut kosong.
+
+Setelah mengubah `.env` backend yang memakai config cache, jalankan `php artisan config:clear`. Jalankan migrasi dengan `php artisan migrate`; migrasi menambah status WhatsApp, mendukung satuan layanan bebas, dan membentuk detail bagi pesanan lama.
+
+Pengujian terarah: `php artisan test --filter=PesananMultipleLayananTest`.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
